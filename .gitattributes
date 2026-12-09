@@ -1,0 +1,7 @@
+# Windows batch files are stored with CRLF as-is (-text), so a clone and a ZIP download
+# both keep it: cmd can misread labels and goto in a file with LF line endings.
+*.bat -text
+*.cmd -text
+*.ps1 text eol=crlf
+*.py  text eol=lf
+*.md  text eol=lf

@@ -1,0 +1,6 @@
+# never commit colibri data, keys or local settings
+.colibri-data/
+setup.json
+*.log
+__pycache__/
+*.pyc
