@@ -924,8 +924,43 @@ function Merge-KeepEnv([hashtable]$keep) {
 }
 
 function Show-Tail($lines, [int]$n = 6) {
-    @($lines | ForEach-Object { "$_" } | Where-Object { $_ -and $_ -notmatch '^\s*(\(\\|\)·>|/ \\|─)' }) |
+    # Dong stderr rong bi PowerShell 5.1 boc thanh ErrorRecord va in ra "System.Management.Automation.RemoteException": bo di
+    @($lines | ForEach-Object { "$_" } |
+        Where-Object { $_ -and $_ -ne 'System.Management.Automation.RemoteException' -and $_ -notmatch '^\s*(\(\\|\)·>|/ \\|─)' }) |
         Select-Object -Last $n | ForEach-Object { Write-Host "       $($C.Dim)$_$($C.R)" }
+}
+
+# coli setup chi bao "cannot reach the GitHub releases" ma khong noi ly do: tu goi lai API GitHub bang chinh Python do de giai thich
+$GitHubProbe = @'
+import urllib.request as u, urllib.error as e
+r = u.Request('https://api.github.com/repos/JustVugg/colibri/releases/latest', headers={'User-Agent': 'colibri-setup', 'Accept': 'application/vnd.github+json'})
+try:
+    u.urlopen(r, timeout=20).read(); print('OK')
+except e.HTTPError as x:
+    print('HTTP', x.code, x.headers.get('X-RateLimit-Remaining') or '-', x.headers.get('X-RateLimit-Reset') or '-')
+except Exception as x:
+    print('ERR', getattr(x, 'reason', None) or x)
+'@
+function Explain-NetFail($lines) {
+    $text = @($lines | ForEach-Object { "$_" }) -join "`n"
+    if ($text -notmatch 'cannot reach the GitHub releases|cannot download |cannot read SHA256SUMS') { return }
+    Say info 'Đang kiểm tra kết nối tới GitHub…'
+    $r = "$(@(& $script:PyExe @script:PyArgs -c $GitHubProbe 2>$null) | Select-Object -Last 1)".Trim()
+    if ($r -eq 'OK') {
+        Say warn 'Giờ thì kết nối GitHub được rồi: có thể mạng chập chờn lúc nãy. Thử chọn lại model.'
+    } elseif ($r -match '^HTTP (403|429) (\S+) (\S+)') {
+        $when = ''
+        if ($Matches[3] -match '^\d+$') { $when = ' (thử lại sau ' + [DateTimeOffset]::FromUnixTimeSeconds([long]$Matches[3]).ToLocalTime().ToString('HH:mm') + ')' }
+        Say warn "GitHub đang tạm chặn vì mạng của bạn gọi API quá nhiều lần (giới hạn 60 lần/giờ cho mỗi địa chỉ IP)$when. Đợi rồi thử lại, hoặc đổi mạng."
+    } elseif ($r -match '^HTTP (\d+)') {
+        Say warn "GitHub trả lỗi HTTP $($Matches[1]). Thử lại sau ít phút."
+    } elseif ($r -match 'CERTIFICATE|SSL') {
+        Say warn 'Kết nối HTTPS tới GitHub bị chặn hoặc bị kiểm tra bởi phần mềm diệt virus/proxy/mạng công ty (lỗi chứng chỉ). Tắt tính năng quét HTTPS hoặc thử mạng khác.'
+        Write-Host "       $($C.Dim)$r$($C.R)"
+    } else {
+        Say warn 'Không kết nối được api.github.com: kiểm tra Internet, VPN, tường lửa hoặc proxy, rồi thử lại.'
+        if ($r) { Write-Host "       $($C.Dim)$r$($C.R)" }
+    }
 }
 
 # Dung mot model: nhap (neu can) roi doi cau hinh, giu API key/so luong/GPU; tra ve $true neu thanh cong
@@ -973,6 +1008,7 @@ function Use-Model($m) {
         if ($LASTEXITCODE -ne 0 -or -not $after -or $after.status -ne 'ready' -or ([string]$after.model_dir).TrimEnd('\') -ine $dir.TrimEnd('\')) {
             Say bad 'Cấu hình thất bại, giữ model cũ:'
             Show-Tail $out 8
+            Explain-NetFail $out
             if (Test-Path $backup) { Copy-Item $backup $SetupFile -Force }
             if ($wasRunning) { Do-Start }
             return $false
